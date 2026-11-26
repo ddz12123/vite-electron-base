@@ -84,12 +84,13 @@ export default {
     include: 'build/installer.nsh',
     installerLanguages: ['zh_CN', 'en_US'],
     displayLanguageSelector: true,
-    // 升级时只下载差异包，需要发布时保留上一版 installer 的 .nsis7z
+    // 升级时只下载差异包，需要发布时保留上一版的 *.exe.blockmap（由 electron-builder 自动生成）
     differentialPackage: true,
     ...(nsisGuid ? { guid: nsisGuid } : {}),
   },
   mac: {
     icon: 'build/icon.icns',
+    entitlements: 'build/entitlements.mac.plist',
     entitlementsInherit: 'build/entitlements.mac.plist',
     notarize: false,
   },
@@ -100,7 +101,10 @@ export default {
   // 否则 .node 文件仍是按本机 Node ABI 编译的，打包后运行才报错
   npmRebuild: false,
   ...(publish ? { publish } : {}),
-  electronDownload: {
-    mirror: 'https://npmmirror.com/mirrors/electron/',
-  },
+  ...(() => {
+    const mirror =
+      process.env.ELECTRON_MIRROR?.trim() ||
+      (process.env.CI ? '' : 'https://npmmirror.com/mirrors/electron/');
+    return mirror ? { electronDownload: { mirror } } : {};
+  })(),
 };

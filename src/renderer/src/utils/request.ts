@@ -10,10 +10,39 @@ export interface ApiResponse<T = unknown> {
   data: T;
 }
 
-/** 扩展字段：是否跳过 token */
+/** 扩展字段：跳过 token / 返回完整 AxiosResponse */
 export interface RequestConfig extends AxiosRequestConfig {
   ignoreToken?: boolean;
+  rawResponse?: boolean;
 }
+
+export class HttpError extends Error {
+  readonly status?: number;
+  readonly code?: number | string;
+  readonly data?: unknown;
+
+  constructor(
+    message: string,
+    options?: { status?: number; code?: number | string; data?: unknown; cause?: unknown },
+  ) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'HttpError';
+    this.status = options?.status;
+    this.code = options?.code;
+    this.data = options?.data;
+  }
+}
+
+export const TOKEN_PREFIX = 'Bearer ';
+
+export const formatAuthorizationHeader = (token: string): string => {
+  if (!TOKEN_PREFIX) return token;
+  return token.toLowerCase().startsWith(TOKEN_PREFIX.toLowerCase())
+    ? token
+    : `${TOKEN_PREFIX}${token}`;
+};
+
+export const isRequestCanceled = (error: unknown): boolean => axios.isCancel(error);
 
 const SUCCESS_CODES = new Set([0, 200]);
 
@@ -67,36 +96,50 @@ export const request = axios.create({
   timeout: 120000,
 });
 
+let isRedirectingToLogin = false;
+
 const redirectToLogin = (): void => {
   clearToken();
 
   // 基础框架默认没有 login 路由，业务侧注册后自动生效
   if (!router.hasRoute(ROUTE_NAMES.login)) return;
   if (router.currentRoute.value.name === ROUTE_NAMES.login) return;
+  if (isRedirectingToLogin) return;
 
   const currentPath = normalizeRedirect(router.currentRoute.value.fullPath);
+  isRedirectingToLogin = true;
 
-  void router.replace({
-    name: ROUTE_NAMES.login,
-    query: { redirect: currentPath },
+  void Promise.resolve(
+    router.replace({
+      name: ROUTE_NAMES.login,
+      query: { redirect: currentPath },
+    }),
+  ).finally(() => {
+    isRedirectingToLogin = false;
   });
 };
 
 // 业务错误体未必带 data 字段，但至少要像统一响应体，否则 { code: 110000 } 这类业务字段会被误判
-const pickBusinessError = (payload: unknown): string | null => {
+export const extractBusinessError = (
+  payload: unknown,
+): { code: number; message: string; data?: unknown } | null => {
   if (!payload || typeof payload !== 'object' || !('code' in payload)) return null;
   const code = (payload as { code: unknown }).code;
   if (typeof code !== 'number' || SUCCESS_CODES.has(code)) return null;
   if (!('message' in payload) && !('data' in payload)) return null;
-  if (code === 401) redirectToLogin();
-  return pickMessage(payload) || '请求失败';
+
+  return {
+    code,
+    message: pickMessage(payload) || '请求失败',
+    data: 'data' in payload ? (payload as { data: unknown }).data : undefined,
+  };
 };
 
 request.interceptors.request.use((config: InternalAxiosRequestConfig & RequestConfig) => {
   if (!config.ignoreToken) {
     const token = getToken();
     if (token) {
-      config.headers.Authorization = token;
+      config.headers.Authorization = formatAuthorizationHeader(token);
     }
   }
   return config;
@@ -104,9 +147,21 @@ request.interceptors.request.use((config: InternalAxiosRequestConfig & RequestCo
 
 request.interceptors.response.use(
   async (response) => {
+    const requestConfig = response.config as InternalAxiosRequestConfig & RequestConfig;
     const payload = await unwrapJsonBody(response.data, response.headers);
-    const businessError = pickBusinessError(payload);
-    if (businessError) return Promise.reject(new Error(businessError));
+    const businessError = extractBusinessError(payload);
+    if (businessError) {
+      if (businessError.code === 401) redirectToLogin();
+      return Promise.reject(
+        new HttpError(businessError.message, {
+          status: response.status,
+          code: businessError.code,
+          data: businessError.data,
+        }),
+      );
+    }
+
+    if (requestConfig.rawResponse) return response;
 
     // 文件流原样返回，统一响应体只取 data
     const responseType = response.config.responseType;
@@ -114,15 +169,22 @@ request.interceptors.response.use(
     return isApiResponse(payload) ? payload.data : payload;
   },
   async (error: AxiosError) => {
-    const status = error.response?.status;
+    // 主动取消请求（AbortController）直接原样透传，保留 axios.isCancel(err) / isRequestCanceled(err) 语义
+    if (axios.isCancel(error)) {
+      return Promise.reject(error);
+    }
 
+    const status = error.response?.status;
     if (status === 401) {
       redirectToLogin();
     }
 
-    const serverMessage = pickMessage(
-      await unwrapJsonBody(error.response?.data, error.response?.headers),
-    );
+    const body = await unwrapJsonBody(error.response?.data, error.response?.headers);
+    const serverMessage = pickMessage(body);
+    const serverCode =
+      body && typeof body === 'object' && 'code' in body
+        ? (body as { code?: unknown }).code
+        : undefined;
     const message =
       serverMessage ||
       (status
@@ -131,7 +193,17 @@ request.interceptors.response.use(
           ? '请求超时，请稍后再试'
           : '网络异常，请检查网络连接');
 
-    return Promise.reject(new Error(message));
+    return Promise.reject(
+      new HttpError(message, {
+        status,
+        code:
+          typeof serverCode === 'number' || typeof serverCode === 'string'
+            ? serverCode
+            : error.code,
+        data: body,
+        cause: error,
+      }),
+    );
   },
 );
 

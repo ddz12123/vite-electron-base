@@ -13,4 +13,8 @@ export declare const ENV_DEFAULTS: {
   VITE_NSIS_GUID: string;
 };
 
+export declare const extractOrigin: (rawUrl: string) => string;
+
+export declare const buildCspConnectSrc: (apiBaseUrl: string, extraConnectSrc?: string) => string;
+
 export declare const loadAppEnv: (mode: string) => typeof ENV_DEFAULTS;

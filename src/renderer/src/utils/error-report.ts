@@ -5,7 +5,7 @@ import { formatError, MAX_LOG_DETAIL_LENGTH } from '@shared/error';
 const MAX_REPORTS = 100;
 
 /**
- * 全局错误兜底：生产环境把 Vue 渲染错误与未处理的 Promise 拒绝经 IPC 送到主进程，
+ * 全局错误兜底：生产环境把 Vue 渲染错误、全局同步异常与未处理的 Promise 拒绝经 IPC 送到主进程，
  * 追加写入系统日志目录下的 renderer.log（打包后没有终端和 devtools，不兜底就无从排查）。
  * dev 下不接管，保留浏览器控制台与 Vue 警告的默认行为
  */
@@ -24,8 +24,15 @@ export const setupErrorReporting = (app: App): void => {
     report(`[vue:${info}] ${formatError(err)}`);
   };
 
+  window.addEventListener('error', (event) => {
+    const detail = event.error
+      ? formatError(event.error)
+      : `${event.message} (${event.filename}:${event.lineno}:${event.colno})`;
+    report(`[window:error] ${detail}`);
+  });
+
   window.addEventListener('unhandledrejection', (event) => {
     event.preventDefault();
-    report(formatError(event.reason));
+    report(`[unhandledrejection] ${formatError(event.reason)}`);
   });
 };

@@ -9,6 +9,7 @@ export interface NavigationOptions {
   isDev: boolean;
   devUrl?: string;
   appEntryPath: string;
+  caseInsensitivePath?: boolean;
 }
 
 export const isAllowedExternalUrl = (url: string): boolean => {
@@ -28,10 +29,23 @@ export const isAllowedNavigation = (url: string, options: NavigationOptions): bo
     }
 
     const appEntry = new URL(pathToFileURL(options.appEntryPath).toString());
-    return target.protocol === 'file:' && target.pathname === appEntry.pathname;
+    if (target.protocol !== 'file:') return false;
+
+    const caseInsensitive = options.caseInsensitivePath ?? process.platform === 'win32';
+    return caseInsensitive
+      ? target.pathname.toLowerCase() === appEntry.pathname.toLowerCase()
+      : target.pathname === appEntry.pathname;
   } catch {
     return false;
   }
+};
+
+export const isTrustedIpcSender = (
+  senderFrame: { url: string } | null | undefined,
+  options: NavigationOptions,
+): boolean => {
+  if (!senderFrame?.url) return false;
+  return isAllowedNavigation(senderFrame.url, options);
 };
 
 /**

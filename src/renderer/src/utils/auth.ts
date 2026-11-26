@@ -20,7 +20,11 @@ export const normalizeRedirect = (value: unknown): string => {
   if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) {
     return DEFAULT_REDIRECT;
   }
-  if (value.startsWith(LOGIN_PATH)) return DEFAULT_REDIRECT;
+
+  const pathname = value.split(/[?#]/, 1)[0];
+  if (pathname === LOGIN_PATH || pathname.startsWith(`${LOGIN_PATH}/`)) {
+    return DEFAULT_REDIRECT;
+  }
 
   return value;
 };

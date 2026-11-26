@@ -8,7 +8,7 @@ import tailwindcss from '@tailwindcss/vite';
 import AutoImport from 'unplugin-auto-import/vite';
 import Components from 'unplugin-vue-components/vite';
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers';
-import { loadAppEnv } from './build/env.mjs';
+import { buildCspConnectSrc, loadAppEnv } from './build/env.mjs';
 
 // Vite 8（Rolldown/Oxc）起旧的 esbuild 配置已被 Oxc 取代，且 esbuild.drop 不会再被转换；
 // 生产构建改用 Oxc minify 的 compress.drop* 达到同样效果：移除 console 与 debugger。
@@ -26,6 +26,17 @@ type AppEnv = ReturnType<typeof loadAppEnv>;
 const defineEnv = (env: AppEnv, keys: (keyof AppEnv)[]): Record<string, string> =>
   Object.fromEntries(keys.map((key) => [`import.meta.env.${key}`, JSON.stringify(env[key])]));
 
+// htmlEnvPlugin 插值兜底：防止应用标题等变量含 HTML 特殊字符破坏标签结构
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"']/g, (char) => HTML_ESCAPE_MAP[char]);
+
 // index.html 的 %VITE_*% 只认 .env 文件里真实存在的变量，缺省时会原样留在 HTML 里；
 // 先于 Vite 内置替换执行，用补齐默认值后的变量替换
 const htmlEnvPlugin = (env: AppEnv): Plugin => ({
@@ -34,7 +45,7 @@ const htmlEnvPlugin = (env: AppEnv): Plugin => ({
     order: 'pre',
     handler: (html) =>
       html.replace(/%(VITE_[A-Z0-9_]+)%/g, (match, key: string) =>
-        key in env ? env[key as keyof AppEnv] : match,
+        key in env ? escapeHtml(env[key as keyof AppEnv]) : match,
       ),
   },
 });
@@ -59,6 +70,14 @@ export default defineConfig(({ command, mode }) => {
     command === 'build' ? { rolldownOptions: { output: { minify: prodMinify } } } : {};
   const env = loadAppEnv(mode);
 
+  if (command === 'build' && mode === 'production' && env.VITE_API_BASE_URL.startsWith('/')) {
+    console.warn(
+      `[vite-electron-base] 警告：当前生产构建的 VITE_API_BASE_URL 为相对路径 "${env.VITE_API_BASE_URL}"，打包后页面运行在 file:// 协议下将无法请求后端接口。请在 .env.production 或 .env.production.local 中配置完整 URL。`,
+    );
+  }
+
+  const cspConnectSrc = buildCspConnectSrc(env.VITE_API_BASE_URL, env.VITE_CSP_CONNECT_SRC);
+
   return {
     main: {
       resolve: {
@@ -73,6 +92,7 @@ export default defineConfig(({ command, mode }) => {
         'VITE_APP_TITLE',
         'VITE_AUTO_UPDATE_ENABLED',
         'VITE_AUTO_UPDATE_DEV',
+        'VITE_AUTO_UPDATE_PROVIDER',
         'VITE_UPDATE_URL',
       ]),
     },
@@ -97,6 +117,19 @@ export default defineConfig(({ command, mode }) => {
       build: {
         // 生产构建压缩 renderer 产物（JS 走 Oxc minify，CSS 由 lightningcss 默认接管），dev 不压缩
         minify: command === 'build' ? 'oxc' : false,
+        ...(command === 'build'
+          ? {
+              rolldownOptions: {
+                output: {
+                  minify: {
+                    compress: { dropConsole: true, dropDebugger: true },
+                    mangle: true,
+                    codegen: true,
+                  },
+                },
+              },
+            }
+          : {}),
       },
       optimizeDeps: {
         // 预置注入型依赖，避免运行中才发现新依赖触发整页重载（详见文件顶部注释）
@@ -107,9 +140,16 @@ export default defineConfig(({ command, mode }) => {
           // unplugin 生成的 dts 是纯类型产物，写入不应参与热更新，避免无效的整页重载
           ignored: ['**/types/auto-imports.d.ts', '**/types/components.d.ts'],
         },
+        // 如需在 dev 环境通过本地代理转发 /api 请求，可取消下方注释：
+        // proxy: {
+        //   '/api': {
+        //     target: 'http://localhost:3000',
+        //     changeOrigin: true,
+        //   },
+        // },
       },
       plugins: [
-        htmlEnvPlugin(env),
+        htmlEnvPlugin({ ...env, VITE_CSP_CONNECT_SRC: cspConnectSrc }),
         vue(),
         tailwindcss(),
         AutoImport({

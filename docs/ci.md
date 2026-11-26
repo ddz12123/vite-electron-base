@@ -117,3 +117,4 @@ vite-electron-base-1.0.1.dmg
 - GitHub 模式配置了 `GH_TOKEN`，Generic 模式确认 `latest*.yml` 与安装包位于同一更新目录。
 - Windows、macOS 分别使用目标平台构建，不要把一个平台的更新元数据混用到其他平台。
 - 正式发布建议启用代码签名；签名变化会影响 Windows/macOS 的升级体验。
+- `electron-builder.config.mjs` 默认在本地使用国内 Electron 镜像，在检测到 `CI` 环境变量时会自动切回官方下载源（也可通过 `ELECTRON_MIRROR` 环境变量自定义）。

@@ -21,6 +21,48 @@ export const ENV_DEFAULTS = {
 };
 
 /**
+ * 从 URL 中提取 HTTP(S) origin（供 CSP connect-src 自动派生使用）；
+ * 相对路径（如 `/api`）或非法 URL 返回空字符串
+ * @param {string} rawUrl
+ * @returns {string}
+ */
+export const extractOrigin = (rawUrl) => {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return '';
+
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : '';
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * 合并 VITE_API_BASE_URL 的 origin 与 VITE_CSP_CONNECT_SRC 中的额外来源，去重保序
+ * @param {string} apiBaseUrl
+ * @param {string} extraConnectSrc
+ * @returns {string}
+ */
+export const buildCspConnectSrc = (apiBaseUrl, extraConnectSrc = '') => {
+  const sources = [];
+  const seen = new Set();
+
+  const add = (token) => {
+    if (!token || seen.has(token)) return;
+    seen.add(token);
+    sources.push(token);
+  };
+
+  add(extractOrigin(apiBaseUrl));
+  for (const token of extraConnectSrc.split(/\s+/)) {
+    add(token.trim());
+  }
+
+  return sources.join(' ');
+};
+
+/**
  * 按 Vite 规则加载：.env < .env.local < .env.[mode] < .env.[mode].local < process.env，
  * 空值回落到 ENV_DEFAULTS
  * @param {string} mode
