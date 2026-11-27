@@ -83,7 +83,7 @@ pnpm run init
 - **依赖分层**：主进程运行时依赖（如 `electron-updater`、原生模块 `better-sqlite3` 等）放入 `dependencies`；渲染进程库（`vue`、`element-plus`、`axios`、`pinia` 等）放入 `devDependencies`，由 Vite 打包进 `out/renderer`，避免将前端包打进 `app.asar/node_modules`。
 - **进程边界**：主进程能力集中在 `main/`，窗口创建与状态记忆拆在 `window.ts` / `window-state.ts`。renderer 不直接导入 Electron，只通过 preload 暴露的类型化 `window.api` 调用原生能力；主进程 IPC 通过 `isTrustedIpcSender` 校验调用来源。
 - **跨进程共享**：IPC channel 和共享类型统一放在 `src/shared/`，三个环境都用 `@shared/` 别名引用。
-- **组件与自动类型**：业务组件一律显式 `import`（`components/` 不参与自动注册），只有 Element Plus 组件由解析器按需引入。`src/renderer/src/types/components.d.ts` 已入库，新增用到的 Element Plus 组件后跑一次 `pnpm dev` 会自动更新该文件，记得一并提交以保证 CI `pnpm typecheck` 通过。
+- **组件与自动类型**：业务组件一律显式 `import`（`components/` 不参与自动注册），只有 Element Plus 组件由解析器按需引入。`src/renderer/src/types/components.d.ts` 已入库，新增用到的 Element Plus 组件后跑一次 `pnpm dev` 会自动更新该文件，记得一并提交以保证 `pnpm typecheck` 通过。
 - **路由与鉴权**：路由使用 `meta.title` 管理窗口标题；需要登录的页面标 `meta.requiresAuth`，路由守卫会校验本地 token，未注册登录路由时重定向回首页。路由名统一从 `constant/route.ts` 的 `ROUTE_NAMES` 引用。如需持久化敏感凭证（如刷新令牌），建议在主进程使用 Electron `safeStorage` 加密并通过 IPC 读写，避免明文存放在 `localStorage`。
 - **HTTP 请求**：`utils/request.ts` 封装了统一响应解包、结构化 `HttpError`（保留 `status` / `code` / `data`）、`Bearer ` 前缀拼接（可在 `TOKEN_PREFIX` 调整）、并发 401 防重入跳转、`rawResponse` 完整响应模式，并保留 `AbortController` 取消语义（可用 `isRequestCanceled(err)` 判断）。
 - **错误兜底与日志**：
