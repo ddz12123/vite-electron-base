@@ -22,6 +22,12 @@
 
 克隆或基于模板新建仓库后，先安装依赖并运行初始化脚本：
 
+配置加速下载镜像
+
+```shell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+```
+
 ```bash
 pnpm install
 pnpm run init
